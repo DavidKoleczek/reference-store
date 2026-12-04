@@ -65,3 +65,27 @@ export function storeState(store: Store): {
     title: [store.path, synced].filter(Boolean).join("\n"),
   };
 }
+
+/** The stores as the items of a select, with what each is beside its name, and why one can't be picked. */
+export function storeItems(stores: Store[]): {
+  value: string;
+  label: string;
+  aside?: string;
+  disabled?: string;
+}[] {
+  return stores.map((store) => ({
+    value: store.name,
+    label: store.name,
+    aside:
+      store.priority_order === 0
+        ? TEXT.stores.project
+        : store.default
+          ? TEXT.stores.default
+          : undefined,
+    disabled: !store.available
+      ? TEXT.stores.unreachable
+      : store.read_only
+        ? TEXT.stores.isReadOnly
+        : undefined,
+  }));
+}

@@ -25,6 +25,9 @@ from reference_store.models import (
     GrepResult,
     NewFile,
     NewPreview,
+    Processor,
+    ProcessorParameter,
+    ProcessorRun,
     ReferenceStoreError,
     SiteCount,
     Store,
@@ -37,11 +40,16 @@ JSON_HELP = "Print the result as JSON."
 PUBLISHED_HELP = (
     "When the reference itself was first published, as far as is known, such as 2026-01-05 or 2026-01-05T18:30:00Z."
 )
+RUN_HELP = "The run's id, which run-processor and list-processor-runs print."
 STORES = TypeAdapter(list[Store])
 SYNCS = TypeAdapter(list[StoreSync])
 TAGS = TypeAdapter(list[TagCount])
 SITES = TypeAdapter(list[SiteCount])
+PROCESSORS = TypeAdapter(list[Processor])
+RUNS = TypeAdapter(list[ProcessorRun])
 SIZE_UNITS = ("bytes", "KB", "MB", "GB", "TB")
+# How often a run that is followed is read again.
+FOLLOW_SECONDS = 0.5
 
 
 class Clearable(StrEnum):
@@ -236,6 +244,131 @@ def _describe_match(match: GrepMatch) -> str:
     if match.path is not None:
         return f"{match.path} {match.field}: {match.text}"
     return f"{match.field}: {match.text}"
+
+
+def _plain(value: str | bool) -> str:
+    return str(value).lower() if isinstance(value, bool) else value
+
+
+def _describe_processor(processor: Processor) -> str:
+    """The processor as a line with its name and description, then a line for each parameter."""
+    marks = ["default"] if processor.default else []
+    marks.append(f"from {processor.store}" if processor.store else "global")
+    first = f"{processor.name} ({', '.join(marks)})"
+    lines = [f"{first}: {processor.description}" if processor.description else first]
+    if processor.error is not None:
+        lines.append(f"  can't be run: {processor.error}")
+    lines.extend(f"  {_describe_parameter(parameter)}" for parameter in processor.parameters)
+    return "\n".join(lines)
+
+
+def _describe_parameter(parameter: ProcessorParameter) -> str:
+    """The parameter as one line: its name, what it takes, its default, and when it counts."""
+    kinds = {"text": "text", "string": "one line", "boolean": "true or false"}
+    facts = [kinds.get(parameter.type) or " or ".join(choice.value for choice in parameter.choices)]
+    if parameter.type == "store" and not parameter.choices:
+        facts = ["a store, and there is none that can be changed"]
+    if parameter.required:
+        facts.append("required")
+    elif parameter.default is not None and parameter.default != "":
+        saved = ", saved on this machine" if parameter.default != parameter.own_default else ""
+        facts.append(f"{_plain(parameter.default)} unless given{saved}")
+    if parameter.when:
+        conditions = [
+            f"{name} is {' or '.join(map(_plain, expected if isinstance(expected, list) else [expected]))}"
+            for name, expected in parameter.when.items()
+        ]
+        facts.append(f"only when {' and '.join(conditions)}")
+    label = f" ({parameter.label})" if parameter.label != parameter.name else ""
+    about = f". {parameter.help}" if parameter.help else ""
+    return f"{parameter.name}{label}: {', '.join(facts)}{about}"
+
+
+def _changed(run: ProcessorRun) -> str:
+    added = sum(entry.added for entry in run.entries)
+    return f"{added} added, {len(run.entries) - added} changed"
+
+
+def _describe_run_line(run: ProcessorRun) -> str:
+    """The run as one line: its id, its processor, how it is going, when it started, and what it changed."""
+    status = f"failed: {run.error}" if run.status == "failed" and run.error else run.status
+    return f"{run.id}  {run.processor}  {run.started.astimezone():%Y-%m-%d %H:%M}  {_changed(run)}  {status}"
+
+
+def _describe_run(run: ProcessorRun) -> str:
+    """The run as a line for each field, then a line for each parameter and each entry."""
+    ended = run.ended
+    fields = [
+        ("run", run.id),
+        ("processor", run.processor),
+        ("status", run.status),
+        ("error", run.error),
+        ("started", f"{run.started.astimezone():%Y-%m-%d %H:%M:%S}"),
+        ("ended", f"{ended.astimezone():%Y-%m-%d %H:%M:%S}" if ended else None),
+        ("log", str(run.log)),
+        ("entries", _changed(run)),
+    ]
+    lines = [f"{field}: {value}" for field, value in fields if value]
+    lines.extend(f"  {entry.name}  {entry.store}  {'added' if entry.added else 'changed'}" for entry in run.entries)
+    if run.parameters:
+        lines.append("parameters:")
+    lines.extend(
+        f"  {name}: {_plain(value).rstrip().replace('\n', '\n    ')}" for name, value in run.parameters.items()
+    )
+    return "\n".join(lines)
+
+
+def _describe_outcome(run: ProcessorRun) -> str:
+    if run.status == "done":
+        return f"{run.processor} is done: {_changed(run)}."
+    if run.status == "stopped":
+        return f"{run.processor} was stopped: {_changed(run)}."
+    if run.status == "failed":
+        return f"{run.processor} failed: {run.error}"
+    return f"{run.processor} is still running."
+
+
+def _given(pairs: list[str] | None, option: str) -> dict[str, str]:
+    """The parameters given as `name=value`, with a value of `@file` read from the file and `-` from stdin."""
+    given: dict[str, str] = {}
+    for pair in pairs or []:
+        name, equals, value = pair.partition("=")
+        if not equals or not name:
+            raise typer.BadParameter(f"{pair!r} isn't <parameter>=<value>.", param_hint=option)
+        if value == "-":
+            value = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
+        elif value.startswith("@@"):
+            value = value[1:]
+        elif value.startswith("@"):
+            try:
+                value = Path(value[1:]).read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError) as error:
+                raise typer.BadParameter(
+                    f"{value[1:]} can't be read as UTF-8 text: {error}", param_hint=option
+                ) from None
+        given[name] = value
+    return given
+
+
+def _follow(run: ProcessorRun, show_log: bool) -> ProcessorRun:
+    """Prints what a run prints as it prints it, and returns the run once it has ended."""
+    after = 0
+    ended_line = True
+    while True:
+        run = lib.get_processor_run(run.id)
+        while True:
+            log = lib.read_processor_run_log(run.id, after)
+            if log.text and show_log:
+                typer.echo(log.text, nl=False)
+                ended_line = log.text.endswith("\n")
+            if log.after == after:
+                break
+            after = log.after
+        if run.status != "running":
+            if not ended_line:
+                typer.echo()
+            return run
+        time.sleep(FOLLOW_SECONDS)
 
 
 def _print_version(value: bool) -> None:
@@ -971,6 +1104,178 @@ def rebuild_index(
     with _reported():
         lib.rebuild_index(store)
     typer.echo("Rebuilt the index.")
+
+
+@app.command()
+def list_processors(json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False) -> None:
+    """List the processors: scripts that add or fill in references, given a few things to go on.
+
+    A processor is a folder with a processor.json, in processors in the configuration folder, or in .processors in a store, which makes it that store's. Each is listed with its parameters, what they take, and their defaults.
+    """
+    with _reported():
+        processors = lib.list_processors()
+    if json:
+        typer.echo(PROCESSORS.dump_json(processors, indent=2).decode())
+    elif processors:
+        for processor in processors:
+            typer.echo(_describe_processor(processor))
+    else:
+        typer.echo("There are no processors.")
+
+
+@app.command()
+def set_default_processor(
+    name: Annotated[str, typer.Argument(help="The processor's name.")],
+    json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False,
+) -> None:
+    """Make a processor the default on this machine, which is the one the app offers first."""
+    with _reported():
+        processor = lib.set_default_processor(name)
+    typer.echo(processor.model_dump_json(indent=2) if json else _describe_processor(processor))
+
+
+@app.command()
+def set_processor_defaults(
+    name: Annotated[str, typer.Argument(help="The processor's name.")],
+    set_: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            metavar="<parameter>=<value>",
+            help="A default to save, such as tag=game. Repeat it for each one.",
+            show_default=False,
+        ),
+    ] = None,
+    clear: Annotated[
+        list[str] | None,
+        typer.Option(
+            metavar="<parameter>",
+            help="A parameter to put back to the processor's own default. Repeat it for each one.",
+            show_default=False,
+        ),
+    ] = None,
+    json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False,
+) -> None:
+    """Save defaults for a processor's parameters on this machine, which a run uses for those it isn't given."""
+    defaults: dict[str, str | bool | None] = dict(_given(set_, "--set"))
+    for parameter in clear or []:
+        if parameter in defaults:
+            raise typer.BadParameter(f"{parameter} can't be both set and cleared.", param_hint="--clear")
+        defaults[parameter] = None
+    if not defaults:
+        raise typer.BadParameter("Give a default to save, or one to clear.", param_hint="--set")
+    with _reported():
+        processor = lib.set_processor_defaults(name, defaults)
+    typer.echo(processor.model_dump_json(indent=2) if json else _describe_processor(processor))
+
+
+@app.command()
+def run_processor(
+    name: Annotated[str, typer.Argument(help="The processor's name.")],
+    param: Annotated[
+        list[str] | None,
+        typer.Option(
+            metavar="<parameter>=<value>",
+            help="A parameter, such as tag=game. @ and a file's path reads the value from the file, and - from stdin. "
+            "Repeat it for each one.",
+            show_default=False,
+        ),
+    ] = None,
+    timeout_seconds: Annotated[
+        int | None, typer.Option(help="How long it may run before it is stopped. Without it, the processor's own.")
+    ] = None,
+    wait: Annotated[
+        bool,
+        typer.Option(
+            "--wait/--no-wait", help="Print what it prints and wait for it to end, or print the run and return."
+        ),
+    ] = True,
+    json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False,
+) -> None:
+    """Run a processor. The run goes on in a process of its own, even after this command ends.
+
+    It prints what the processor prints as it goes, and exits with 0 once it is done, or 1 when it failed or was stopped. Ctrl+C stops following it and leaves it going. With --json, it prints the run once it ends instead.
+    """
+    given: dict[str, str | bool] = dict(_given(param, "--param"))
+    with _reported():
+        run = lib.run_processor(name, given, timeout_seconds)
+        if wait and run.status == "running":
+            if not json:
+                typer.echo(f"Started run {run.id}. Ctrl+C stops following it, and leaves it going.")
+            try:
+                run = _follow(run, not json)
+            except KeyboardInterrupt:
+                typer.echo(
+                    f"\nStopped following run {run.id}, which goes on. stop-processor-run {run.id} stops it.", err=True
+                )
+                raise typer.Exit(1) from None
+    if json:
+        typer.echo(run.model_dump_json(indent=2))
+    elif wait:
+        typer.echo(_describe_outcome(run))
+    else:
+        typer.echo(_describe_run(run))
+    if run.status not in ("done", "running"):
+        raise typer.Exit(1)
+
+
+@app.command()
+def list_processor_runs(
+    limit: Annotated[int, typer.Option(help="How many to list.")] = 20,
+    json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False,
+) -> None:
+    """List the newest runs of processors, newest first. The last 50 are kept."""
+    with _reported():
+        runs = lib.list_processor_runs(limit)
+    if json:
+        typer.echo(RUNS.dump_json(runs, indent=2).decode())
+    elif runs:
+        for run in runs:
+            typer.echo(_describe_run_line(run))
+    else:
+        typer.echo("No processor has run yet.")
+
+
+@app.command()
+def get_processor_run(
+    run: Annotated[str, typer.Argument(help=RUN_HELP)],
+    json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False,
+) -> None:
+    """Show a run of a processor: how it is going, the entries it added or changed, and what it was given."""
+    with _reported():
+        found = lib.get_processor_run(run)
+    typer.echo(found.model_dump_json(indent=2) if json else _describe_run(found))
+
+
+@app.command()
+def read_processor_run_log(
+    run: Annotated[str, typer.Argument(help=RUN_HELP)],
+    after: Annotated[
+        int | None,
+        typer.Option(help="Print only what was printed after this, which the last line says. Without it, the end."),
+    ] = None,
+    json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False,
+) -> None:
+    """Print what a run of a processor printed: the end of it, or what came after --after."""
+    with _reported():
+        log = lib.read_processor_run_log(run, after)
+    if json:
+        typer.echo(log.model_dump_json(indent=2))
+        return
+    if log.text:
+        typer.echo(log.text, nl=not log.text.endswith("\n"))
+    typer.echo(f"For what it prints next: --after {log.after}")
+
+
+@app.command()
+def stop_processor_run(
+    run: Annotated[str, typer.Argument(help=RUN_HELP)],
+    json: Annotated[bool, typer.Option("--json", help=JSON_HELP)] = False,
+) -> None:
+    """Stop a run of a processor, and everything it started. One that has ended is shown as it is."""
+    with _reported():
+        stopped = lib.stop_processor_run(run)
+    typer.echo(stopped.model_dump_json(indent=2) if json else _describe_run(stopped))
 
 
 @app.command()

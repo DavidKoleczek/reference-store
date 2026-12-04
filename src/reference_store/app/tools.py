@@ -44,9 +44,23 @@ LIBRARY_FUNCTIONS: list[types.FunctionType] = [
     lib.delete_file,
     lib.grep_entries,
     lib.glob_files,
+    lib.list_processors,
+    lib.set_default_processor,
+    lib.set_processor_defaults,
+    lib.run_processor,
+    lib.list_processor_runs,
+    lib.get_processor_run,
+    lib.read_processor_run_log,
+    lib.stop_processor_run,
 ]
-# What reaches this machine's disk beyond the stores, which a device on the local network never gets.
-LOCAL_ONLY = {lib.add_store.__name__, lib.remove_store.__name__}
+# What reaches this machine's disk beyond the stores, or changes how this machine is set up, which a device on the
+# local network never gets.
+LOCAL_ONLY = {
+    lib.add_store.__name__,
+    lib.remove_store.__name__,
+    lib.set_default_processor.__name__,
+    lib.set_processor_defaults.__name__,
+}
 
 
 @dataclass(frozen=True)

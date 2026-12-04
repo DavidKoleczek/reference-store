@@ -73,7 +73,7 @@ def add_entry(
             shutil.rmtree(folder, ignore_errors=True)
             raise
         new_files.finish_moves(placings)
-    changes.made(target, name)
+    changes.made(target, name, added=True)
     return entries.entry_of(target, folder, record)
 
 
@@ -170,10 +170,7 @@ def _store_to_add_to(store: str | None) -> Store:
 def _store_named_or_usual(store: str | None) -> Store:
     if store is not None:
         return stores.find_store(store)
-    listed = stores.list_stores()
-    target = next((each for each in listed if each.priority_order == 0), None) or next(
-        (each for each in listed if each.default), None
-    )
+    target = stores.usual_store()
     if target is None:
         raise ReferenceStoreError("There is no store to add it to. Register one first.")
     if not target.available:

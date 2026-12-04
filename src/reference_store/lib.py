@@ -9,6 +9,7 @@ from reference_store.capabilities.listing import listing
 from reference_store.capabilities.manage_entries import manage_entries, relocate
 from reference_store.capabilities.manage_files import manage_files
 from reference_store.capabilities.manage_stores import manage_stores
+from reference_store.capabilities.run_processors import processors, runs
 from reference_store.capabilities.search import search
 from reference_store.capabilities.sync_stores import sync_stores
 from reference_store.core import stores
@@ -25,6 +26,9 @@ from reference_store.models import (
     NewFile,
     NewPreview,
     NotGiven,
+    Processor,
+    ProcessorRun,
+    ProcessorRunLog,
     SiteCount,
     Store,
     StoreSync,
@@ -468,6 +472,105 @@ def rebuild_index(store: str | None = None) -> None:
         ReferenceStoreError: The store named can't be used, or the index couldn't be rebuilt.
     """
     catalog.rebuild(store)
+
+
+def list_processors() -> list[Processor]:
+    """Returns the processors: scripts that add or fill in references, given a few things to go on.
+
+    A processor is a folder with a `processor.json`, in `processors` in the configuration folder, which makes it
+    global, or in `.processors` in a store, which makes it that store's. Each name is listed once: the global ones by
+    name, then each store's in priority order, with a store's in place of a global one of the same name. A store that
+    can only be read has none, since its processors are someone else's code.
+
+    One that asks for a store with `"store": true` has a last parameter named `store`, whose choices are the stores
+    that can be changed, in the order they are searched. One whose `processor.json` has a mistake is listed with what
+    it is in `error`, and can't be run.
+    """
+    return processors.list_processors()
+
+
+def set_default_processor(name: str) -> Processor:
+    """Makes a processor the default on this machine, which is the one the app offers first. Until one is set, the
+    first that can be run is.
+
+    Raises:
+        ReferenceStoreError: There is no processor with that name, or it can't be run.
+    """
+    return processors.set_default_processor(name)
+
+
+def set_processor_defaults(name: str, defaults: dict[str, str | bool | None]) -> Processor:
+    """Saves defaults for a processor's parameters on this machine, by name. None puts one back to the processor's own.
+
+    A run uses them for the parameters it isn't given. One that no longer fits the processor is left out. A parameter
+    that is required is given every time, so it has none.
+
+    Raises:
+        ReferenceStoreError: There is no processor with that name, it can't be run, a parameter isn't one of its own
+            or is required, or a value doesn't fit its parameter.
+    """
+    return processors.set_processor_defaults(name, defaults)
+
+
+def run_processor(
+    name: str, parameters: dict[str, str | bool] | None = None, timeout_seconds: int | None = None
+) -> ProcessorRun:
+    """Starts a processor in a process of its own, and returns the run as soon as it is going.
+
+    `parameters` are by name. One that isn't given has its default, and one that only counts while another has some
+    value is left out the rest of the time. A boolean also takes "true" or "false". A processor that asks for a store
+    has a `store` parameter, which is the processor's own store unless given or saved, or for a global one, where
+    `add_entry` would put an entry.
+
+    The run goes on after whatever started it ends. Follow it with `get_processor_run` and `read_processor_run_log`,
+    and end it with `stop_processor_run`. It is stopped and failed once it runs longer than `timeout_seconds`, which
+    is the processor's own without it.
+
+    Raises:
+        ReferenceStoreError: There is no processor with that name, it can't be run, its command isn't found, a
+            parameter isn't one it has or doesn't count with the others as they are, a value doesn't fit its
+            parameter, one that is required isn't given, or a store can't be changed.
+    """
+    return runs.run_processor(name, parameters, timeout_seconds)
+
+
+def list_processor_runs(limit: int = 20) -> list[ProcessorRun]:
+    """Returns the newest runs of processors, newest first. The last 50 are kept.
+
+    Raises:
+        ReferenceStoreError: `limit` is less than 1.
+    """
+    return runs.list_processor_runs(limit)
+
+
+def get_processor_run(run: str) -> ProcessorRun:
+    """Returns a run of a processor as it is now, with the entries it added or changed that are still there.
+
+    Raises:
+        ReferenceStoreError: There is no run with that id.
+    """
+    return runs.get_processor_run(run)
+
+
+def read_processor_run_log(run: str, after: int | None = None) -> ProcessorRunLog:
+    """Returns what a run of a processor printed, stdout and stderr together.
+
+    Without `after`, the end of it, up to 64 KB. Pass the `after` it returns to get what was printed since.
+
+    Raises:
+        ReferenceStoreError: There is no run with that id, or `after` is less than 0.
+    """
+    return runs.read_processor_run_log(run, after)
+
+
+def stop_processor_run(run: str) -> ProcessorRun:
+    """Stops a run of a processor, and everything its command started, and returns it. One that ended already is
+    returned as it is.
+
+    Raises:
+        ReferenceStoreError: There is no run with that id.
+    """
+    return runs.stop_processor_run(run)
 
 
 def app_server() -> AppServer:

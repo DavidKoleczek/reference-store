@@ -1,8 +1,12 @@
 """The app's tools and resources, through an MCP client connected to its server."""
 
+import asyncio
 import base64
 from io import BytesIO
+import json
 from pathlib import Path
+import sys
+import time
 from typing import Any
 
 from mcp import Client, MCPError
@@ -15,6 +19,15 @@ from reference_store.app import webpages
 from reference_store.models import NewFile
 
 UPLOAD = "0123456789abcdef0123456789abcdef"
+# Adds an entry for each line of `links`, through the library.
+FILL = """
+import json, sys
+from reference_store import lib
+parameters = json.load(sys.stdin)["parameters"]
+for name in parameters["links"].split():
+    lib.add_entry(name, store=parameters["store"])
+    print(f"added {name}")
+"""
 
 
 async def call(client: Client, tool: str, **arguments: Any) -> Any:
@@ -114,6 +127,52 @@ async def test_the_app_lists_adds_changes_and_deletes_through_its_tools(workspac
         await call(client, "delete_entry", name="game-one")
         assert not (workspace / "main" / "game-one").exists()
         assert (await call(client, "list_entries"))["total"] == 0
+
+
+async def test_the_app_runs_a_processor_and_follows_the_run_to_its_end(workspace: Path, tmp_path: Path) -> None:
+    folder = tmp_path / "home" / "processors" / "fill"
+    folder.mkdir(parents=True)
+    (folder / "run.py").write_text(FILL, encoding="utf-8")
+    manifest = {
+        "command": [sys.executable, "run.py"],
+        "store": True,
+        "parameters": [{"name": "links", "type": "text", "required": True}, {"name": "tag", "type": "string"}],
+    }
+    (folder / "processor.json").write_text(json.dumps(manifest), encoding="utf-8")
+    lib.add_store("main", str(workspace / "main"))
+    async with Client(lib.app_server().server) as client:
+        (fill,) = await call(client, "list_processors")
+        assert (fill["name"], fill["default"]) == ("fill", True)
+        assert [(each["name"], each["default"]) for each in fill["parameters"]] == [
+            ("links", None),
+            ("tag", ""),
+            ("store", "main"),
+        ]
+        saved = await call(client, "set_processor_defaults", name="fill", defaults={"tag": "game"})
+        assert saved["parameters"][1]["default"] == "game"
+        assert (await call(client, "set_default_processor", name="fill"))["default"]
+
+        assert "fill needs links" in await refused(client, "run_processor", name="fill")
+        run = await call(client, "run_processor", name="fill", parameters={"links": "game-1\ngame-2\n"})
+        assert (run["status"], run["parameters"]["tag"]) == ("running", "game")
+        deadline = time.monotonic() + 60
+        while run["status"] == "running" and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+            run = await call(client, "get_processor_run", run=run["id"])
+        assert (run["status"], run["error"]) == ("done", None)
+        assert run["entries"] == [
+            {"store": "main", "name": "game-1", "added": True},
+            {"store": "main", "name": "game-2", "added": True},
+        ]
+        assert [each["id"] for each in await call(client, "list_processor_runs")] == [run["id"]]
+        log = await call(client, "read_processor_run_log", run=run["id"])
+        assert log["text"] == "added game-1\nadded game-2\n"
+        assert await call(client, "read_processor_run_log", run=run["id"], after=log["after"]) == {
+            "text": "",
+            "after": log["after"],
+        }
+        assert (await call(client, "stop_processor_run", run=run["id"]))["status"] == "done"
+        assert (await call(client, "list_entries"))["total"] == 2
 
 
 @pytest.mark.skipif(webpages.browser() is None, reason="Pages are drawn by Chrome, Edge, or Chromium.")

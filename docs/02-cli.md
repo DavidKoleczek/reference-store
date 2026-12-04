@@ -220,6 +220,46 @@ reference-store rebuild-index [--store <store>]
 
 Says the index was rebuilt, and takes no `--json`. [Large stores](01-library.md#large-stores) says when it is needed.
 
+## Processors
+
+```
+reference-store list-processors
+reference-store set-default-processor <name>
+reference-store set-processor-defaults <name> [--set <parameter>=<value>]... [--clear <parameter>]...
+reference-store run-processor <name> [--param <parameter>=<value>]... [--timeout-seconds <n>] [--no-wait]
+reference-store list-processor-runs [--limit <n>]
+reference-store get-processor-run <run>
+reference-store read-processor-run-log <run> [--after <n>]
+reference-store stop-processor-run <run>
+```
+
+- `parameters`: repeat `--param` for each one. `links=@links.txt` reads the value from a UTF-8 file, and `links=-` from stdin, since a box of links doesn't fit on a command line. A value that starts with `@` is written `@@`.
+- `defaults`: `--set` saves one, as `--param` gives one, and `--clear` puts one back to the processor's own.
+
+`list-processors` prints a line for each processor, with where it is kept and whether it is the default, then a line for each parameter: what it takes, its default, and when it counts. `set-default-processor` and `set-processor-defaults` print the processor the same way.
+
+```console
+$ reference-store list-processors
+web-page (default, global): Saves a copy of the page at each link as an entry.
+  links (Links): text, required. One link on each line.
+  store (Store): a store, main unless given
+  tag (Tag): one line, articles unless given, saved on this machine
+  format (Save): html or text, html unless given
+  scripts (Keep its scripts): true or false, false unless given, only when format is html
+```
+
+`run-processor` prints what the processor prints as it goes, then how the run ended. It exits 0 when the run is done, and 1 when it failed or was stopped. Ctrl+C stops following the run and leaves it going. With `--no-wait` it prints the run and returns at once. With `--json`, it prints the run once it ends, and not the log.
+
+```console
+$ reference-store run-processor web-page --param "links=@links.txt"
+Started run 20261203-091455-3f2a. Ctrl+C stops following it, and leaves it going.
+Saved https://example.com/game-1 as example.com-game-1.
+Saved https://example.com/game-2 as example.com-game-2.
+web-page is done: 2 added, 0 changed.
+```
+
+`list-processor-runs` prints a line for each run: its id, its processor, when it started, the entries it added and changed, and how it is going. `get-processor-run` and `stop-processor-run` print one run in full, with its entries and what it was given. `read-processor-run-log` prints the end of what a run printed, or what came after `--after`, then the `--after` to pass for what it prints next.
+
 ## App
 
 ```

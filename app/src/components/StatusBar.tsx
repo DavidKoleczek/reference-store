@@ -1,3 +1,4 @@
+import { LoadingMark } from "@/components/ui/loading-mark";
 import type { EntryFile, EntrySummary, Store } from "@/lib/api";
 import { dimensions, formatSize, shownName } from "@/lib/format";
 import { TEXT } from "@/lib/text";
@@ -10,6 +11,7 @@ export function StatusBar({
   file,
   size,
   busy,
+  run,
 }: {
   stores: Store[];
   /** How many entries there are in every store. */
@@ -20,6 +22,8 @@ export function StatusBar({
   size: [number, number] | null;
   /** What the app is doing that takes a moment, such as sending files. */
   busy: string | null;
+  /** How the run of a processor that is going is doing, which opens the runs. */
+  run: { text: string; onOpen: () => void } | null;
 }) {
   const store = entry && stores.find((each) => each.name === entry.store);
   return (
@@ -45,6 +49,16 @@ export function StatusBar({
         )
       )}
       <span className="flex-1" />
+      {run && (
+        <button
+          type="button"
+          onClick={run.onOpen}
+          className="flex min-w-0 cursor-default items-center gap-1.5 rounded-sm text-ink outline-none hover:underline focus-visible:focus-ring"
+        >
+          <LoadingMark />
+          <span className="truncate">{run.text}</span>
+        </button>
+      )}
       {busy && <span className="text-ink">{busy}</span>}
       <span title={store?.path} className="truncate">
         {store ? store.path : TEXT.count.stores(stores.length)}

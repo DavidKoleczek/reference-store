@@ -132,6 +132,28 @@ function createBridge(client: Client): AppBridge {
   return bridge;
 }
 
+/**
+ * Keeps the app above a phone's keyboard in a browser that draws the keyboard over the page without making the page
+ * any shorter, as Safari does. The view is in a frame, so it can't tell the keyboard is there.
+ */
+function fitAboveKeyboard() {
+  const viewport = window.visualViewport;
+  if (!viewport) {
+    return;
+  }
+  const fit = () => {
+    // Zoomed in, what shows is smaller than the page for another reason.
+    const covered = viewport.scale <= 1 && viewport.height < window.innerHeight;
+    document.body.style.height = covered ? `${viewport.height}px` : "";
+    if (covered) {
+      // The browser scrolls the page up to show the field, which would leave the top of the app out of view.
+      window.scrollTo(0, 0);
+    }
+  };
+  viewport.addEventListener("resize", fit);
+  viewport.addEventListener("scroll", fit);
+}
+
 function showStatus(text: string) {
   const status = document.getElementById("status")!;
   status.textContent = text;
@@ -208,6 +230,7 @@ async function main(): Promise<void> {
   const view = await readView(client);
   const iframe = await loadSandbox(sandboxUrl(), view.permissions);
   reloadAfterRestart(iframe);
+  fitAboveKeyboard();
 
   const bridge = createBridge(client);
   const initialized = new Promise<void>((resolve) => {

@@ -203,6 +203,74 @@ class FileListing(BaseModel):
     after: str | None  # None on the last page
 
 
+ParameterType = Literal["text", "string", "choice", "boolean", "store"]
+RunStatus = Literal["running", "done", "failed", "stopped"]
+
+
+class ProcessorChoice(BaseModel):
+    """One of the values a choice parameter can have."""
+
+    value: str
+    label: str  # what to show for it, which is the value unless the processor names it
+
+
+class ProcessorParameter(BaseModel):
+    """Something a processor is given when it runs."""
+
+    name: str
+    type: ParameterType
+    label: str  # what to show for it, which is the name unless the processor gives one
+    help: str
+    required: bool
+    choices: list[ProcessorChoice]  # for a choice
+    default: str | bool | None  # what it is when it isn't given: the one saved on this machine, or the processor's
+    own_default: str | bool | None  # the processor's own
+    when: dict[str, str | bool | list[str]] | None  # it counts only while these parameters have these values
+
+
+class Processor(BaseModel):
+    """A script that adds or fills in references, given a few things to go on, such as a box of links."""
+
+    name: str
+    store: str | None  # the store it is kept in, or None for a global one
+    folder: Path
+    default: bool  # the one to offer first
+    description: str
+    command: list[str]
+    timeout_seconds: int
+    parameters: list[ProcessorParameter]
+    error: str | None  # what is wrong with its processor.json, when it can't be run
+
+
+class RunEntry(BaseModel):
+    """An entry a run added or changed."""
+
+    store: str
+    name: str
+    added: bool  # False for one that was there before the run
+
+
+class ProcessorRun(BaseModel):
+    """One run of a processor, going or ended."""
+
+    id: str
+    processor: str
+    parameters: dict[str, str | bool]  # what it was given, with the defaults filled in
+    status: RunStatus
+    error: str | None  # why it failed
+    started: datetime
+    ended: datetime | None
+    entries: list[RunEntry]  # what it added or changed that is still there, in the order it did
+    log: Path  # what it printed
+
+
+class ProcessorRunLog(BaseModel):
+    """Part of what a run printed."""
+
+    text: str
+    after: int  # pass it back to get what was printed since
+
+
 class App(BaseModel):
     """The app while it is being served."""
 

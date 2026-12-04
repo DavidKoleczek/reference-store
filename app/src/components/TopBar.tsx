@@ -4,6 +4,7 @@ import { SettingsMenu } from "@/components/SettingsMenu";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Kbd } from "@/components/ui/kbd";
+import { LoadingMark } from "@/components/ui/loading-mark";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Wordmark } from "@/components/Wordmark";
 import { TEXT } from "@/lib/text";
@@ -53,6 +54,7 @@ export function TopBar({
   panes,
   onTogglePane,
   onAdd,
+  runs,
   onRefresh,
 }: {
   query: string;
@@ -62,6 +64,8 @@ export function TopBar({
   panes: Record<Pane, boolean>;
   onTogglePane: (pane: Pane) => void;
   onAdd: () => void;
+  /** The runs of processors, once there is a processor or a run, and whether one is going. */
+  runs: { going: boolean; onOpen: () => void } | null;
   /** Reads the stores again, for what agents changed. */
   onRefresh: () => void;
 }) {
@@ -112,6 +116,13 @@ export function TopBar({
           <Icon name="loop" />
         </Button>
       </Tooltip>
+      {runs && (
+        <Button size="sm" onClick={runs.onOpen}>
+          <Icon name="terminal" />
+          {TEXT.runs.title}
+          {runs.going && <LoadingMark />}
+        </Button>
+      )}
       <Tooltip content={TEXT.common.addReference} keys="N">
         <Button variant="secondary" size="sm" onClick={onAdd}>
           <Icon name="add" />

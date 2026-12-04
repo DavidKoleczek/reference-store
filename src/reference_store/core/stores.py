@@ -62,6 +62,15 @@ def find_store(name: str) -> Store:
     return store
 
 
+def usual_store() -> Store | None:
+    """Returns where an entry goes when no store is named: the project's store when there is one, and the default
+    otherwise."""
+    listed = list_stores()
+    return next((each for each in listed if each.priority_order == 0), None) or next(
+        (each for each in listed if each.default), None
+    )
+
+
 def searched(store: str | None) -> list[Store]:
     """Returns the store named, or every store that is available, in priority order.
 

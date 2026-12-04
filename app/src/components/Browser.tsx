@@ -37,6 +37,7 @@ import {
   type FileSection,
 } from "@/components/FilesView";
 import { loaderRow } from "@/components/rows";
+import { RunsDialog } from "@/components/RunsDialog";
 import { SortMenu } from "@/components/SortMenu";
 import { StatusBar } from "@/components/StatusBar";
 import { TopBar, type Pane } from "@/components/TopBar";
@@ -85,6 +86,7 @@ import {
   type EntrySummary,
   type FileChange,
   type NewFile,
+  type ProcessorRun,
   type Store,
 } from "@/lib/api";
 import {
@@ -124,6 +126,14 @@ import { app } from "@/lib/host";
 import { useCounts, useEntry, type Read } from "@/lib/library";
 import { usePaged, useRefreshOnFocus, type Page } from "@/lib/paging";
 import { usePlaces } from "@/lib/places";
+import {
+  draftWithLink,
+  lineOf,
+  pickedProcessor,
+  setDraft,
+  useProcessors,
+  useRunEvents,
+} from "@/lib/processors";
 import { changeSettings, useSettings } from "@/lib/settings";
 import { TEXT } from "@/lib/text";
 import { chooseFiles, dropped, sendFiles, type Outgoing } from "@/lib/uploads";
@@ -165,10 +175,22 @@ type MenuOn =
   | null;
 
 /** A line the app says for a moment: something done, or something it couldn't do. */
-type Said = { text: string; done: boolean };
+type Said = {
+  text: string;
+  done: boolean;
+  /** The run it is about, which it leads to. One about a run that failed stays until it is dismissed. */
+  run?: string;
+};
 
 type DialogState =
-  | { kind: "add"; link: string }
+  | {
+      kind: "add";
+      link: string;
+      files: Outgoing[];
+      byHand: boolean;
+      processor: string | null;
+    }
+  | { kind: "runs"; run: string | null }
   | { kind: "add-files"; entry: EntryRef; outgoing: Outgoing[] }
   | { kind: "rename"; entry: EntryRef }
   | { kind: "move"; entry: EntryRef }
@@ -368,6 +390,54 @@ export function Browser({ local }: { local: boolean }) {
 
   const say = (text: string, done = true) => setSaid({ text, done });
   const failed = (cause: unknown) => say(describe(cause), false);
+
+  const { processors, runs, drafts } = useProcessors();
+  const goingRuns = runs.filter((run) => run.status === "running");
+  const sayOfRun = (run: ProcessorRun) =>
+    setSaid({
+      text:
+        run.status === "running"
+          ? TEXT.runs.started(run.processor)
+          : TEXT.runs.said(lineOf(run)),
+      done: run.status !== "failed",
+      run: run.id,
+    });
+  // What a run saves shows as it is saved, and how it went is said once it ends.
+  useRunEvents((event) => {
+    if (event.kind === "changed") {
+      refresh();
+    } else {
+      sayOfRun(event.run);
+    }
+  });
+  /** Opens Add: on the default processor when there is one, with a link in its box, else on the form by hand. */
+  const openAdd = (link = "") => {
+    const processor = pickedProcessor(processors, null);
+    const draft =
+      link && processor
+        ? draftWithLink(processor, drafts[processor.name], link)
+        : null;
+    if (processor && draft) {
+      setDraft(processor.name, draft);
+    }
+    setDialog({
+      kind: "add",
+      link,
+      files: [],
+      byHand: link !== "" && draft === null,
+      processor: null,
+    });
+  };
+  const runAgain = (run: ProcessorRun) => {
+    setDraft(run.processor, run.parameters);
+    setDialog({
+      kind: "add",
+      link: "",
+      files: [],
+      byHand: false,
+      processor: run.processor,
+    });
+  };
   const storeNamed = (name: string) =>
     counts.stores.find((store) => store.name === name) ?? null;
   const lockedBecause = (name: string) => lockedOf(storeNamed(name));
@@ -747,7 +817,7 @@ export function Browser({ local }: { local: boolean }) {
     );
 
   useEffect(() => {
-    if (said === null) {
+    if (said === null || (said.run !== undefined && !said.done)) {
       return;
     }
     const timer = setTimeout(() => setSaid(null), SAID_FOR);
@@ -771,7 +841,7 @@ export function Browser({ local }: { local: boolean }) {
         search.current?.focus();
       } else if (event.key === "n") {
         event.preventDefault();
-        setDialog({ kind: "add", link: "" });
+        openAdd();
       } else if (event.key === "[") {
         togglePane("filters");
       } else if (event.key === "]") {
@@ -787,7 +857,7 @@ export function Browser({ local }: { local: boolean }) {
     const onPaste = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData("text").trim() ?? "";
       if (!blocked && !typing(event.target) && isLink(text)) {
-        setDialog({ kind: "add", link: text });
+        openAdd(text);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -821,18 +891,36 @@ export function Browser({ local }: { local: boolean }) {
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
     setDragging(false);
-    if (!opened || openLocked) {
-      if (openLocked) {
-        say(openLocked, false);
-      }
+    if (opened && openLocked) {
+      say(openLocked, false);
       return;
     }
     const target = opened;
     void dropped(event.dataTransfer).then((outgoing) => {
-      if (outgoing.length > 0) {
-        setDialog({ kind: "add-files", entry: target, outgoing });
+      if (outgoing.length === 0) {
+        return;
       }
+      // Onto an entry they go in it, and onto the list they are a new reference, added by hand.
+      setDialog(
+        target
+          ? { kind: "add-files", entry: target, outgoing }
+          : {
+              kind: "add",
+              link: "",
+              files: outgoing,
+              byHand: true,
+              processor: null,
+            },
+      );
     });
+  };
+  const dropZone = {
+    onDragOver: (event: DragEvent) => {
+      event.preventDefault();
+      setDragging(true);
+    },
+    onDragLeave: () => setDragging(false),
+    onDrop,
   };
 
   const listHeader = (
@@ -995,7 +1083,7 @@ export function Browser({ local }: { local: boolean }) {
               <Button
                 variant="secondary"
                 size="lg"
-                onClick={() => setDialog({ kind: "add", link: "" })}
+                onClick={() => openAdd()}
                 className="mt-2"
               >
                 {TEXT.common.addReference}
@@ -1028,7 +1116,15 @@ export function Browser({ local }: { local: boolean }) {
           details: settings.detailsPane.open,
         }}
         onTogglePane={togglePane}
-        onAdd={() => setDialog({ kind: "add", link: "" })}
+        onAdd={() => openAdd()}
+        runs={
+          processors.length > 0 || runs.length > 0
+            ? {
+                going: goingRuns.length > 0,
+                onOpen: () => setDialog({ kind: "runs", run: null }),
+              }
+            : null
+        }
         onRefresh={() => {
           refresh();
           say(TEXT.said.refreshed);
@@ -1143,12 +1239,7 @@ export function Browser({ local }: { local: boolean }) {
               >
                 {opened && (
                   <div
-                    onDragOver={(event) => {
-                      event.preventDefault();
-                      setDragging(true);
-                    }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={onDrop}
+                    {...dropZone}
                     className={cn(
                       "absolute inset-0 overflow-auto",
                       ground(
@@ -1231,12 +1322,15 @@ export function Browser({ local }: { local: boolean }) {
                 )}
                 {/* Kept while an entry is open, so going back finds it scrolled to where it was. */}
                 <div
+                  {...dropZone}
                   className={cn(
                     "absolute inset-0 overflow-auto",
                     ground(
                       view === "files" ? filesAs.layout : entriesAs.layout,
                     ),
                     opened && "invisible",
+                    dragging &&
+                      "outline-2 -outline-offset-4 outline-accent-ink",
                   )}
                 >
                   {nothing ? (
@@ -1340,9 +1434,7 @@ export function Browser({ local }: { local: boolean }) {
                   />
                 ) : (
                   <>
-                    <MenuItem
-                      onClick={() => setDialog({ kind: "add", link: "" })}
-                    >
+                    <MenuItem onClick={() => openAdd()}>
                       <Icon name="add" />
                       {TEXT.common.addReference}
                     </MenuItem>
@@ -1441,6 +1533,21 @@ export function Browser({ local }: { local: boolean }) {
         file={detailsFile}
         size={detailsSize}
         busy={busy}
+        run={
+          goingRuns.length > 0
+            ? {
+                text:
+                  goingRuns.length > 1
+                    ? TEXT.runs.several(goingRuns.length)
+                    : lineOf(goingRuns[0]),
+                onOpen: () =>
+                  setDialog({
+                    kind: "runs",
+                    run: goingRuns.length > 1 ? null : goingRuns[0].id,
+                  }),
+              }
+            : null
+        }
       />
       {viewer && (
         <Viewer
@@ -1465,6 +1572,18 @@ export function Browser({ local }: { local: boolean }) {
           className="fixed bottom-10 left-1/2 z-60 w-max max-w-[90vw] -translate-x-1/2 bg-raised shadow-popover"
         >
           {said.text}
+          {said.run !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                setDialog({ kind: "runs", run: said.run ?? null });
+                setSaid(null);
+              }}
+              className="ml-2 text-accent-ink underline underline-offset-2"
+            >
+              {TEXT.runs.show}
+            </button>
+          )}
         </Notice>
       )}
     </div>
@@ -1479,12 +1598,31 @@ export function Browser({ local }: { local: boolean }) {
       case "add":
         return (
           <AddDialog
+            byHand={dialog.byHand}
+            processor={dialog.processor}
             link={dialog.link}
+            files={dialog.files}
             stores={counts.stores}
             known={counts.tags
               .filter((each) => each.entries > 0)
               .map(({ tag, entries }) => ({ tag, count: entries }))}
+            local={local}
             onAdd={add}
+            onStarted={sayOfRun}
+            onSay={say}
+            onClose={close}
+          />
+        );
+      case "runs":
+        return (
+          <RunsDialog
+            run={dialog.run}
+            onRun={(run) => setDialog({ kind: "runs", run })}
+            onOpenEntry={(entry) => {
+              close();
+              goTo(entry);
+            }}
+            onRunAgain={runAgain}
             onClose={close}
           />
         );

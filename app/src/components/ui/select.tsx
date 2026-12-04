@@ -12,6 +12,8 @@ export type SelectItem<Value extends string> = {
   group?: string;
   /** A fact about it shown at the end of its row in the list, such as a size's pixels. */
   aside?: string;
+  /** A line about it under its label in the list, such as what it does. */
+  description?: string;
   /** Why it can't be picked now, which shows on it; it can be picked without one. */
   disabled?: string;
 };
@@ -103,11 +105,23 @@ function Option<Value extends string>({ item }: { item: SelectItem<Value> }) {
       value={item.value}
       disabled={item.disabled !== undefined}
       title={item.disabled}
-      className={ITEM}
+      className={cn(
+        ITEM,
+        item.description && "h-auto items-start py-1.5 whitespace-normal",
+      )}
     >
-      <SelectPrimitive.ItemText className="flex-1">
-        {item.label}
-      </SelectPrimitive.ItemText>
+      {item.description ? (
+        <span className="flex max-w-88 min-w-0 flex-1 flex-col">
+          <SelectPrimitive.ItemText>{item.label}</SelectPrimitive.ItemText>
+          <span className="text-caption text-ink-muted">
+            {item.description}
+          </span>
+        </span>
+      ) : (
+        <SelectPrimitive.ItemText className="flex-1">
+          {item.label}
+        </SelectPrimitive.ItemText>
+      )}
       {item.aside && (
         <span className="mono-annotation text-ink-muted">{item.aside}</span>
       )}

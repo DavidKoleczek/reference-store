@@ -359,6 +359,100 @@ export const globFiles = (
     }),
   );
 
+/** What a processor's parameter holds: text, or on or off. */
+export type ProcessorValue = string | boolean;
+
+export type ProcessorParameter = {
+  name: string;
+  /** `store` is the store a processor that asks for one saves to, and its choices are the stores it can be. */
+  type: "text" | "string" | "choice" | "boolean" | "store";
+  label: string;
+  help: string;
+  required: boolean;
+  choices: { value: string; label: string }[];
+  /** What it is when it isn't given, on the machine the app runs on. Null for one that is required. */
+  default: ProcessorValue | null;
+  /** The default as the processor has it, without what was saved on that machine. */
+  own_default: ProcessorValue | null;
+  /** It only counts while each parameter named here has this value, or one of these. */
+  when: Record<string, ProcessorValue | string[]> | null;
+};
+
+export type Processor = {
+  name: string;
+  /** The store it is in, or null for a global one. */
+  store: string | null;
+  folder: string;
+  /** The one Add opens on. */
+  default: boolean;
+  description: string;
+  command: string[];
+  timeout_seconds: number;
+  parameters: ProcessorParameter[];
+  /** What is wrong with it, when it can't be run. */
+  error: string | null;
+};
+
+export type RunEntry = {
+  store: string;
+  name: string;
+  /** False for one that was there before the run and that it changed. */
+  added: boolean;
+};
+
+export type ProcessorRun = {
+  id: string;
+  processor: string;
+  /** What it was given, with the defaults filled in. */
+  parameters: Record<string, ProcessorValue>;
+  status: "running" | "done" | "failed" | "stopped";
+  /** Why it failed. */
+  error: string | null;
+  /** ISO 8601. */
+  started: string;
+  ended: string | null;
+  /** What it added or changed that is still there. */
+  entries: RunEntry[];
+  log: string;
+};
+
+export type ProcessorRunLog = {
+  text: string;
+  /** Where the log was read up to, which reads on from there when passed back. */
+  after: number;
+};
+
+export const listProcessors = () => call<Processor[]>("list_processors");
+
+/** Only a page on the machine itself may set it. */
+export const setDefaultProcessor = (name: string) =>
+  call<Processor>("set_default_processor", { name });
+
+/** Saves defaults for a processor's parameters, and null puts one back to the processor's own. */
+export const setProcessorDefaults = (
+  name: string,
+  defaults: Record<string, ProcessorValue | null>,
+) => call<Processor>("set_processor_defaults", { name, defaults });
+
+/** Starts a run, which goes on by itself on the machine the app runs on. */
+export const runProcessor = (
+  name: string,
+  parameters: Record<string, ProcessorValue>,
+) => call<ProcessorRun>("run_processor", { name, parameters });
+
+export const listProcessorRuns = (limit: number) =>
+  call<ProcessorRun[]>("list_processor_runs", { limit });
+
+/** What a run printed after `after`, or the end of it. */
+export const readProcessorRunLog = (run: string, after: number | null) =>
+  call<ProcessorRunLog>(
+    "read_processor_run_log",
+    given({ run, after: after ?? undefined }),
+  );
+
+export const stopProcessorRun = (run: string) =>
+  call<ProcessorRun>("stop_processor_run", { run });
+
 /** One of an entry's files, as the app's own tools and resources name it. */
 export type FileOf = { store: string; entry: string; path: string };
 

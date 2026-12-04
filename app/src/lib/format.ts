@@ -173,6 +173,23 @@ export function formatAgo(time: string): string {
   return formatDay(time);
 }
 
+/** How long it was from one time to another, or to now, such as `45 s` or `3 min 5 s`. */
+export function formatDuration(from: string, to: string | null): string {
+  const end = to === null ? Date.now() : new Date(to).getTime();
+  const seconds = Math.max(
+    0,
+    Math.round((end - new Date(from).getTime()) / 1000),
+  );
+  if (seconds < 60) {
+    return `${seconds} s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes} min ${seconds % 60} s`;
+  }
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
 /** A count with its noun, such as `1 file` or `3 entries`. */
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${formatCount(count)} ${count === 1 ? one : many}`;

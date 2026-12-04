@@ -434,6 +434,7 @@ A store is plain files:
 What the library keeps for itself starts with a dot, so it is easy to tell from the references and easy for other programs to skip.
 
 - `.store.json` marks the folder as a store. A folder in it is an entry when it has an `.entry.json`.
+- `.processors/`, when there is one, has the store's own [processors](#processors).
 - `.preview.png`, or `.preview` with another image's extension, is the preview copied in from a `source`. An entry whose preview is one of its own files has none.
 - `.entry.json` has everything about the entry but its name, and what was said about its files:
 
@@ -630,23 +631,82 @@ Reads a store into the index again from its files, or every store that is availa
 
 ## Processors
 
-A processor fills in an entry from what little it has, such as just a link. None are built in.
-A processor is any command, in any language, registered on the machine.
+A processor is a script that adds or fills in references, given a few things to go on, such as a box of links. It can be in any language, and it saves what it finds through the tool, as an agent does. None are built in.
+A processor runs as you, with everything you can reach, so only keep ones you trust.
+With a processor, the app's Add opens on the default one, with adding by hand beside it, and Runs lists the runs and follows their logs.
+A processor is a folder named after it, with a `processor.json` and whatever its command needs, in one of two places:
+
+- `processors/` in the [configuration](#configuration) folder, which makes it global.
+- `.processors/` in a store, which makes it that store's, so it goes wherever the store goes. A store's comes before a global one of the same name. Read-only stores do not allow processors.
+
+```text
+%APPDATA%\reference-store\
+  processors\
+    web-page\
+      processor.json
+      web_page.py
+```
+
+`processor.json` says how to run it and what it takes as input:
+
+```json
+{
+  "description": "Saves a copy of the page at each link as an entry.",
+  "command": ["uv", "run", "--script", "web_page.py"],
+  "timeout_seconds": 600,
+  "store": true,
+  "parameters": [
+    {"name": "links", "type": "text", "label": "Links", "help": "One link on each line.", "required": true},
+    {"name": "tag", "type": "string", "label": "Tag", "default": "web"},
+    {"name": "format", "type": "choice", "label": "Save", "choices": [{"value": "html", "label": "The page"}, {"value": "text", "label": "Its text"}], "default": "html"},
+    {"name": "scripts", "type": "boolean", "label": "Keep its scripts", "default": false, "when": {"format": "html"}}
+  ]
+}
+```
+
+Args:
+- `command`: the program and its arguments. The program is found on `PATH` as a terminal finds it, so a `.exe` or a `.cmd` works. One given as a path is found from the processor's folder.
+- `timeout_seconds`: how long a run may go before it is stopped and failed. Default 600.
+- `store`: with `true`, the run is given a store to save to, as a last parameter named `store`. Its choices are the stores that can be changed, in the order the tool searches them, and it defaults to the processor's own store, or else the one `add_entry` would put an entry in.
+- `parameters`: what a run is given. Each has:
+  - `name`, and a `type`: `text` for several lines, `string` for one line, `choice`, or `boolean`. `store` is taken.
+  - `label` and `help`, which the app shows. Without a label, the name.
+  - `required`
+  - `default`
+  - `choices`: for a choice, each a value, or a value with a label to show for it.
+  - `when`: it only counts while another parameter has that value, or one of a list of values. The other one can't have a `when` of its own. A parameter that doesn't count isn't given to the run, and can't be.
+
+A processor whose `processor.json` has a mistake is listed with what it is in `error`, and can't be run.
 
 ```python
 class Processor(BaseModel):
     name: str
-    command: list[str]
+    store: str | None  # the store it is kept in, or None for a global one
+    folder: Path
+    default: bool  # the one to offer first
     description: str
+    command: list[str]
+    timeout_seconds: int
+    parameters: list[ProcessorParameter]
+    error: str | None  # what is wrong with its processor.json, when it can't be run
+
+
+class ProcessorParameter(BaseModel):
+    name: str
+    type: Literal["text", "string", "choice", "boolean", "store"]  # store for the one `"store": true` adds
+    label: str
+    help: str
+    required: bool
+    choices: list[ProcessorChoice]
+    default: str | bool | None  # what it is when it isn't given: the one saved on this machine, or the processor's
+    own_default: str | bool | None  # the processor's own
+    when: dict[str, str | bool | list[str]] | None
+
+
+class ProcessorChoice(BaseModel):
+    value: str
+    label: str
 ```
-
-### `add_processor`
-
-```python
-def add_processor(name: str, command: list[str], description: str = "") -> Processor
-```
-
-Registers a processor on this machine. `command` is the program and its arguments, run as [Writing a processor](#writing-a-processor) says.
 
 ### `list_processors`
 
@@ -654,69 +714,124 @@ Registers a processor on this machine. `command` is the program and its argument
 def list_processors() -> list[Processor]
 ```
 
-Returns the processors in the order they were added, which is the order they run in.
+Returns each processor once: the global ones by name, then each store's in priority order.
 
-### `remove_processor`
+### `set_default_processor`
 
 ```python
-def remove_processor(name: str) -> None
+def set_default_processor(name: str) -> Processor
 ```
 
-Unregisters a processor. Its script, if it has one, is left where it is.
+Makes a processor the default on this machine, which is the one the app offers first. Until one is set, the first that can be run is.
 
-### `process_entry`
+### `set_processor_defaults`
 
 ```python
-async def process_entry(
-    name: str,
-    processors: list[str] | None = None,
-    store: str | None = None,
-    timeout_seconds: int = 300,
-) -> ProcessResult
+def set_processor_defaults(name: str, defaults: dict[str, str | bool | None]) -> Processor
+```
+
+Saves defaults for a processor's parameters on this machine, by name, such as `{"tag": "articles"}`. A run uses them for the parameters it isn't given. None puts one back to the processor's own.
+
+- A required parameter is given every time, so it has none.
+- One saved that no longer fits the processor, such as a choice it no longer has, is left out.
+
+### `run_processor`
+
+```python
+def run_processor(
+    name: str, parameters: dict[str, str | bool] | None = None, timeout_seconds: int | None = None
+) -> ProcessorRun
 
 
-class ProcessResult(BaseModel):
-    entry: Entry
-    processors: list[ProcessorOutcome]
+class ProcessorRun(BaseModel):
+    id: str
+    processor: str
+    parameters: dict[str, str | bool]  # what it was given, with the defaults filled in
+    status: Literal["running", "done", "failed", "stopped"]
+    error: str | None  # why it failed
+    started: datetime
+    ended: datetime | None
+    entries: list[RunEntry]  # what it added or changed that is still there, in the order it did
+    log: Path  # what it printed
 
 
-class ProcessorOutcome(BaseModel):
+class RunEntry(BaseModel):
+    store: str
     name: str
-    error: str | None  # None when it worked
+    added: bool  # False for one that was there before the run
 ```
 
-Runs processors on an entry, one at a time, and returns the entry with what they filled in.
-Only fields that are empty are filled, and tags are added to the ones there. An entry that has a preview keeps it.
-One that fails is reported with what it wrote to stderr, and the rest still run.
+Starts a processor and returns as soon as it is going. Everything is checked first: the parameters, the stores they name, and the command.
 
-- `processors`: the ones to run. Without it, every one.
-- `timeout_seconds`: how long each one may run before it is stopped and reported as failed.
+- `parameters`: by name. A boolean also takes `"true"` or `"false"`.
+- `timeout_seconds`: without it, the processor's own.
+
+A run goes on in a process of its own, so it outlives whatever started it, and the app shows one started from the CLI. Its record is in `runs/` in the [configuration](#configuration) folder, and the last 50 are kept. A run whose process is gone without saying how it went, such as after a restart, has failed.
+
+### `list_processor_runs`
+
+```python
+def list_processor_runs(limit: int = 20) -> list[ProcessorRun]
+```
+
+Returns the newest runs, newest first.
+
+### `get_processor_run`
+
+```python
+def get_processor_run(run: str) -> ProcessorRun
+```
+
+Returns a run as it is now.
+
+### `read_processor_run_log`
+
+```python
+def read_processor_run_log(run: str, after: int | None = None) -> ProcessorRunLog
+
+
+class ProcessorRunLog(BaseModel):
+    text: str
+    after: int  # pass it back to get what was printed since
+```
+
+Returns what a run printed, stdout and stderr together. Without `after`, the end of it, up to 64 KB.
+
+### `stop_processor_run`
+
+```python
+def stop_processor_run(run: str) -> ProcessorRun
+```
+
+Stops a run, and every process its command started, and returns it. One that has ended is returned as it is.
 
 ### Writing a processor
 
-For each processor, `process_entry`:
+A run:
 
-1. Runs the command with the entry as JSON on stdin.
-1. Lets it write files in the entry's `folder`.
-1. Reads JSON from its stdout with any of `description`, `url`, `notes`, `tags`, `preview`, and `files`.
+1. Starts the command from the processor's own folder, so it can name its script by its file name. It never runs from inside an entry, since an entry can hold a copy of someone else's project, and uv and other tools read settings from the folder they run in.
+1. Gives it one JSON object on stdin, UTF-8:
 
-```json
-{
-  "description": "A co-op puzzle game.",
-  "tags": ["game", "puzzle"],
-  "preview": {
-    "source": "C:/Users/me/AppData/Local/Temp/cover.png",
-    "url": "https://example.com/game-1/cover.png"
-  },
-  "files": {"page.html": "A copy of the store page."}
-}
-```
+   ```json
+   {
+     "run": "20261203-091455-3f2a",
+     "processor": "web-page",
+     "folder": "C:\\Users\\me\\AppData\\Roaming\\reference-store\\processors\\web-page",
+     "work_folder": "C:\\Users\\me\\AppData\\Roaming\\reference-store\\runs\\20261203-091455-3f2a\\work",
+     "parameters": {"links": "https://example.com/game-1\n", "store": "main", "tag": "web", "format": "html", "scripts": false},
+     "stores": [{"name": "main", "path": "D:\\references", "default": true}]
+   }
+   ```
 
-- `files` maps a file's path in the entry to its description.
-- `preview` is an image the processor saved, and the link it came from if it has one. A `source` is copied into the entry as its preview, so save it outside the entry's folder, such as in the temp folder. To use one of the entry's files as it is, give its path as `file` in place of `source`.
-- A processor with nothing to do prints nothing. One that can't do its work exits with an error.
+1. Sets `REFERENCE_STORE_HOME` to the configuration it was started with, `REFERENCE_STORE_RUN` to the run, and `PYTHONUTF8=1` and `PYTHONUNBUFFERED=1`, so a Python script reads and prints UTF-8 on Windows too, and its lines reach the log as it prints them. The tool that runs it is first on `PATH`, so `reference-store` in the processor is the same tool, with the same stores.
+1. Sends what it prints, stdout and stderr together, to the run's log.
+1. Deletes `work_folder`, with whatever the processor left in it, once it ends.
 
-For example, a processor can be a Python script with its dependencies declared inline, kept in the `processors` folder and run with [uv](https://docs.astral.sh/uv/):
+A processor changes the stores through the tool, the CLI or `reference_store.lib`. It names the store in every command, since its own folder can be in a project, whose store would come first. Each entry added or changed that way is the run's, however deep in what the processor started the change was made, and changes other processes make at the same time aren't.
+
+Exiting with 0 is done. Anything else is failed, with the last line it printed as the reason.
+
+For example, a Python script with its dependencies declared inline, run with [uv](https://docs.astral.sh/uv/):
 
 ```python
 # /// script
@@ -724,26 +839,29 @@ For example, a processor can be a Python script with its dependencies declared i
 # dependencies = ["httpx"]
 # ///
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
 import httpx
 
-entry = json.load(sys.stdin)
-if entry["url"]:
-    page = httpx.get(entry["url"], follow_redirects=True)
-    Path(entry["folder"], "page.html").write_text(page.text, encoding="utf-8")
-    json.dump({"files": {"page.html": "A copy of the page."}}, sys.stdout)
+given = json.load(sys.stdin)
+parameters = given["parameters"]
+for url in parameters["links"].split():
+    page = httpx.get(url, follow_redirects=True).text
+    if parameters["format"] == "text":
+        saved = Path(given["work_folder"], "page.txt")
+        saved.write_text(re.sub(r"<[^>]+>", "", page), encoding="utf-8")
+    else:
+        saved = Path(given["work_folder"], "page.html")
+        kept = page if parameters["scripts"] else re.sub(r"(?s)<script.*?</script>", "", page)
+        saved.write_text(kept, encoding="utf-8")
+    name = re.sub(r"[^A-Za-z0-9.-]+", "-", url.split("://")[-1]).strip("-")[:64]
+    where = ["--tag", parameters["tag"], "--store", parameters["store"]]
+    subprocess.run(["reference-store", "add-entry", name, "--url", url, "--file", str(saved), *where], check=True)
+    print(f"Saved {url} as {name}.")
 ```
-
-```python
-add_processor("web-page", ["uv", "run", "--script", "web_page.py"], "Saves a copy of the page at the entry's url.")
-```
-
-- The command runs from the `processors` folder, beside the [configuration](#configuration), so it can name a script there by its file name.
-- It never runs from inside an entry. An entry can hold a copy of someone else's project, and uv and other tools read settings from the folder they run in.
-- The command is found on `PATH` as a terminal finds it, so a `.exe` or a `.cmd` works on Windows.
-- The JSON is UTF-8 both ways. `PYTHONUTF8=1` is set for the command, so a Python script reads and prints UTF-8 on Windows too.
 
 ## App
 
@@ -772,7 +890,8 @@ With `lan`, the app only answers devices on a private network. Other devices log
 
 - It is plain HTTP, so only use it on a network you trust.
 - Windows asks once to let it through the firewall, and the network has to be set to Private.
-- Other devices can't show files in File Explorer, add or remove stores, or change the Windows app's settings.
+- Other devices can't show files in File Explorer, add or remove stores, set the default processor or a processor's saved defaults, or change the Windows app's settings.
+- Other devices can run [processors](#processors), follow their runs, and stop them. So a device with the key can have this computer run a processor on whatever it types, and a processor that hands that to an agent has the agent act on it.
 - Delete `lan-key` in the configuration folder to log every device out.
 
 ## Configuration
@@ -780,8 +899,9 @@ With `lan`, the app only answers devices on a private network. Other devices log
 Everything kept on the machine is in one `reference-store` folder in the user's config folder: `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_CONFIG_HOME` or `~/.config` on Linux.
 Set `REFERENCE_STORE_HOME` to use another folder.
 
-- `config.json` has the stores, the default store, the sites, and the processors.
-- `processors/` is where processors run, and where their scripts are kept.
+- `config.json` has the stores, the default store, the sites, the default processor, and the defaults saved for processors.
+- `processors/` has the global [processors](#processors).
+- `runs/` has the record of each of the last 50 runs of a processor, with what it printed.
 - `index/` is what makes [large stores](#large-stores) quick to list. Deleting it is safe, since the next read makes it again.
 - `locks/` keeps two processes from changing the same thing at once.
 - `stores/` has the clones of stores added by a GitHub URL.
@@ -805,10 +925,10 @@ A project's store is not in `config.json`. Its `.reference-store` folder is all 
     "docs.example.com": {"pattern": "docs\\.example\\.com/(?P<group>[^/]+)"},
     "youtube.com": null
   },
-  "processors": [
-    {"name": "web-page", "command": ["uv", "run", "--script", "web_page.py"], "description": "Saves a copy of the page at the entry's url."},
-    {"name": "summary", "command": ["summarize-page"], "description": "Writes a summary of the saved page."}
-  ]
+  "default_processor": "web-page",
+  "processors": {
+    "web-page": {"tag": "articles", "format": "text"}
+  }
 }
 ```
 

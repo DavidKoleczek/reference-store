@@ -354,6 +354,102 @@ export const TEXT = {
     },
   },
 
+  /** A processor in Add: a script that adds references from what it is given, such as a box of links. */
+  processors: {
+    title: "Processors",
+    processor: "Processor",
+    byHand: "By hand",
+    isDefault: "default",
+    /** Beside one that is a store's own, with the store's name. */
+    ofStore: (store: string) => `in ${store}`,
+    makeDefault: "Make it the default",
+    madeDefault: (processor: string) => `Add opens on ${processor} now.`,
+    noneCanRun: "None of the processors can be run.",
+    options: "Options",
+    saveDefaults: "Save as defaults",
+    savedDefaults: (processor: string) => `Saved the defaults of ${processor}.`,
+    reset: "Reset",
+    resetDone: (processor: string) =>
+      `${processor} is back to its own defaults.`,
+    run: "Run",
+    runKeys: "Ctrl+Enter",
+  },
+
+  /** The runs of processors, each going on by itself on the computer the app runs on. */
+  runs: {
+    title: "Runs",
+    none: "No runs yet",
+    pick: "Pick a run",
+    all: "All runs",
+    started: (processor: string) => `${processor} is running.`,
+    show: "Show",
+    /** How a run is going or how it went, on one line. */
+    line: (
+      processor: string,
+      status: "running" | "done" | "failed" | "stopped",
+      added: number,
+      changed: number,
+      error: string | null,
+    ) => {
+      const so = [
+        added > 0 && `${added} added`,
+        changed > 0 && `${changed} changed`,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const did = [
+        added > 0 && `added ${added}`,
+        changed > 0 && `changed ${changed}`,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      switch (status) {
+        case "running":
+          return `${processor} is running${so && `, ${so}`}`;
+        case "done":
+          return did ? `${processor} ${did}` : `${processor} is done`;
+        case "stopped":
+          return `${processor} was stopped${so && `, ${so}`}`;
+        case "failed":
+          return `${processor} failed${error ? `: ${error}` : ""}`;
+      }
+    },
+    /** A line as a sentence, for where the app says it for a moment. */
+    said: (line: string) => (/[.!?]$/.test(line) ? line : `${line}.`),
+    several: (count: number) => `${count} runs going`,
+    status: {
+      running: "running",
+      done: "done",
+      failed: "failed",
+      stopped: "stopped",
+    },
+    /** How long a run has gone on, or went on. */
+    time: (
+      status: "running" | "done" | "failed" | "stopped",
+      duration: string,
+    ) =>
+      ({
+        running: `Running for ${duration}`,
+        done: `Done in ${duration}`,
+        failed: `Failed after ${duration}`,
+        stopped: `Stopped after ${duration}`,
+      })[status],
+    wasStopped: "It was stopped before it finished.",
+    given: "Given",
+    yes: "yes",
+    no: "no",
+    entries: "Entries",
+    noEntries: "It hasn't added or changed anything.",
+    added: "added",
+    changed: "changed",
+    log: "Log",
+    noLog: "It hasn't printed anything.",
+    stop: "Stop",
+    stopping: "Stopping...",
+    runAgain: "Run again",
+    runAgainTip: "Opens Add with what this run was given",
+  },
+
   /** What a store says beside its name, and why it can't be picked or changed. */
   stores: {
     project: "project",

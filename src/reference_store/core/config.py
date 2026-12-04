@@ -41,6 +41,8 @@ class Config(BaseModel):
     default_store: str | None = None
     stores: list[StoreRecord] = []
     sites: dict[str, SiteRule | None] = {}  # None turns off a site the library ships
+    default_processor: str | None = None
+    processors: dict[str, dict[str, str | bool]] = {}  # the defaults saved on this machine, by processor and parameter
 
 
 def home() -> Path:
